@@ -4,42 +4,41 @@ sudo: false
 
 matrix:
   fast_finish: true
-  allow_failures:
-    - go: tip
 
 go:
 - '1.14.x'
 - '1.15.x'
-- tip
+- '1.21.x'
 
-go_import_path: gopkg.in/square/go-jose.v2
+go_import_path: gopkg.in/go-jose/go-jose.v2
 
 before_script:
 - export PATH=$HOME/.local/bin:$PATH
 
-before_install:
-# Install encrypted gitcookies to get around bandwidth-limits
-# that is causing Travis-CI builds to fail. For more info, see
-# https://github.com/golang/go/issues/12933
-- openssl aes-256-cbc -K $encrypted_1528c3c2cafd_key -iv $encrypted_1528c3c2cafd_iv -in .gitcookies.sh.enc -out .gitcookies.sh -d || true
-- bash .gitcookies.sh || true
-- go get github.com/wadey/gocovmerge
-- go get github.com/mattn/goveralls
-- go get github.com/stretchr/testify/assert
-- go get github.com/stretchr/testify/require
-- go get github.com/google/go-cmp/cmp
-- go get golang.org/x/tools/cmd/cover || true
-- go get code.google.com/p/go.tools/cmd/cover || true
+install:
+- export GO111MODULE=off
+- go version
+- git clone -q --depth 1 -b v1.7.0 https://github.com/stretchr/testify $GOPATH/src/github.com/stretchr/testify
+- git clone -q --depth 1 -b v1.1.1 https://github.com/davecgh/go-spew $GOPATH/src/github.com/davecgh/go-spew
+- git clone -q --depth 1 -b v1.0.0 https://github.com/pmezard/go-difflib $GOPATH/src/github.com/pmezard/go-difflib
+- git clone -q --depth 1 -b v3.0.1 https://github.com/go-yaml/yaml $GOPATH/src/gopkg.in/yaml.v3
+- git clone -q --depth 1 -b v0.5.9 https://github.com/google/go-cmp $GOPATH/src/github.com/google/go-cmp
+- git clone -q --depth 1 -b v0.16.0 https://github.com/golang/crypto $GOPATH/src/golang.org/x/crypto
+- git clone -q --depth 1 -b v2.2.6 https://github.com/alecthomas/kingpin $GOPATH/src/gopkg.in/alecthomas/kingpin.v2
+- git clone -q --depth 1 https://github.com/alecthomas/template $GOPATH/src/github.com/alecthomas/template
+- git clone -q --depth 1 https://github.com/alecthomas/units $GOPATH/src/github.com/alecthomas/units
 - pip install cram --user
 
 script:
-- go test . -v -covermode=count -coverprofile=profile.cov
-- go test ./cipher -v -covermode=count -coverprofile=cipher/profile.cov
-- go test ./jwt -v -covermode=count -coverprofile=jwt/profile.cov
-- go test ./json -v # no coverage for forked encoding/json package
+- go test . -v -covermode=count -coverprofile=profile.cov 2>&1 | tee -a go-test.out; test ${PIPESTATUS[0]} -eq 0
+- go test ./cipher -v -covermode=count -coverprofile=cipher/profile.cov 2>&1 | tee -a go-test.out; test ${PIPESTATUS[0]} -eq 0
+- go test ./jwt -v -covermode=count -coverprofile=jwt/profile.cov 2>&1 | tee -a go-test.out; test ${PIPESTATUS[0]} -eq 0
+- go test ./json -v 2>&1 | tee -a go-test.out; test ${PIPESTATUS[0]} -eq 0 # no coverage for forked encoding/json package
+- go test ./cryptosigner -v 2>&1 | tee -a go-test.out; test ${PIPESTATUS[0]} -eq 0
 - cd jose-util && go build && PATH=$PWD:$PATH cram -v jose-util.t # cram tests jose-util
 - cd ..
-
-after_success:
-- gocovmerge *.cov */*.cov > merged.coverprofile
-- $HOME/gopath/bin/goveralls -coverprofile merged.coverprofile -service=travis-ci
+- 'echo "go test summary: $(grep -c -- "--- PASS" go-test.out) passed, $(grep -c -- "--- FAIL" go-test.out) failed, $(grep -c -- "--- SKIP" go-test.out) skipped"'
+- |
+  echo "skipped tests (name and reason):"
+  awk '/^=== RUN/{name=$3; next} /^ +[A-Za-z0-9_]+_test\.go:[0-9]+: /{line=$0; sub(/^ +/, "", line); msg[name]=line; next} /--- SKIP:/{print "SKIP " $3 " -- " msg[$3]}' go-test.out
+  echo "end of skipped tests"

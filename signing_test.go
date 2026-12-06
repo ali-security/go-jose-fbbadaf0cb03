@@ -18,12 +18,16 @@ package jose
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"reflect"
+	"strings"
 	"testing"
 
 	"gopkg.in/go-jose/go-jose.v2/json"
@@ -167,15 +171,33 @@ func TestSignerWithBrokenRand(t *testing.T) {
 	defer resetRandReader()
 
 	for _, alg := range sigAlgs {
-		signingKey, verificationKey := GenerateSigningTestKey(alg)
-		for i, getReader := range readers {
-			RandReader = getReader()
-			err := RoundtripJWS(alg, serializer, corrupter, signingKey, verificationKey, "test_nonce")
-			if err == nil {
-				t.Error("signer should fail if rand is broken", alg, i)
+		alg := alg
+		t.Run(string(alg), func(t *testing.T) {
+			if strings.HasPrefix(string(alg), "RS") && rsaPKCS1v15IgnoresRand() {
+				t.Skip("crypto/rsa ignores the rand reader for PKCS#1 v1.5 signatures since Go 1.20, so a broken rand cannot fail an RS* signer")
 			}
-		}
+			signingKey, verificationKey := GenerateSigningTestKey(alg)
+			for i, getReader := range readers {
+				RandReader = getReader()
+				err := RoundtripJWS(alg, serializer, corrupter, signingKey, verificationKey, "test_nonce")
+				if err == nil {
+					t.Error("signer should fail if rand is broken", alg, i)
+				}
+			}
+		})
 	}
+}
+
+// rsaPKCS1v15IgnoresRand reports whether the running Go's crypto/rsa signs
+// PKCS#1 v1.5 without reading its rand argument (Go 1.20 and later).
+func rsaPKCS1v15IgnoresRand() bool {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		panic(err)
+	}
+	hashed := sha256.Sum256([]byte("probe"))
+	_, err = rsa.SignPKCS1v15(bytes.NewReader([]byte{}), key, crypto.SHA256, hashed[:])
+	return err == nil
 }
 
 func TestJWSInvalidKey(t *testing.T) {
