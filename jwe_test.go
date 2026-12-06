@@ -671,3 +671,72 @@ func TestJWEWithNullAlg(t *testing.T) {
 	serialized := `{"protected":"eyJhbGciOm51bGwsImVuYyI6IkExMjhHQ00ifQ"}`
 	ParseEncrypted(serialized)
 }
+
+func TestEmptyEncryptedKey(t *testing.T) {
+	// These inputs use key wrapping with an empty wrapped key.
+	// All fields except the unprotected header are empty; in particular "JWE Encrypted Key" is empty.
+	serializedCompact := `eyJhbGciOiJQQkVTMi1IUzUxMitBMjU2S1ciLCJjdHkiOiJhcHBsaWNhdGlvbi9qd2sranNvbiIsImVuYyI6IkEyNTZHQ00iLCJwMmMiOjIxMDAwMCwicDJzIjoiY000YyJ9....`
+	serializedJSON := `{"unprotected":{"alg":"PBES2-HS512+A256KW","cty":"application/jwk+json","enc":"A256GCM","p2c":210000,"p2s":"cM4c"}}`
+	item, err := ParseEncrypted(serializedCompact)
+	if err != nil {
+		t.Fatalf("ParseEncrypted(%q): %s", serializedCompact, err)
+	}
+
+	secret := []byte("valid-key-used-for-decryption")
+
+	// Note: we check this "want" value to distinguish from other error cases, but future refactorings to give
+	// a more useful error message would be okay.
+	want := "go-jose/go-jose: error in cryptographic primitive"
+	_, err = item.Decrypt(secret)
+	if err == nil {
+		t.Errorf("Decrypt() after ParseEncrypted() with empty encrypted key should fail")
+	} else if err.Error() != want {
+		t.Errorf("Decrypt() after ParseEncrypted() with empty encrypted key: got %q, want %q", err, want)
+	}
+
+	item, err = ParseEncrypted(serializedJSON)
+	if err != nil {
+		t.Fatalf("ParseEncryptedJSON(%q): %s", serializedJSON, err)
+	}
+
+	_, err = item.Decrypt(secret)
+	if err == nil {
+		t.Errorf("Decrypt() after ParseEncryptedJSON() with empty encrypted key should fail")
+	} else if err.Error() != want {
+		t.Errorf("Decrypt() after ParseEncryptedJSON() with empty encrypted key: got %q, want %q", err, want)
+	}
+}
+
+func TestEmptyEncryptedKeyDecryptMulti(t *testing.T) {
+	// Same inputs as TestEmptyEncryptedKey, decrypted through DecryptMulti.
+	inputs := []string{
+		`eyJhbGciOiJQQkVTMi1IUzUxMitBMjU2S1ciLCJjdHkiOiJhcHBsaWNhdGlvbi9qd2sranNvbiIsImVuYyI6IkEyNTZHQ00iLCJwMmMiOjIxMDAwMCwicDJzIjoiY000YyJ9....`,
+		`{"unprotected":{"alg":"PBES2-HS512+A256KW","cty":"application/jwk+json","enc":"A256GCM","p2c":210000,"p2s":"cM4c"}}`,
+		// {"alg":"A128KW","enc":"A128GCM"} with an empty encrypted key
+		`eyJhbGciOiJBMTI4S1ciLCJlbmMiOiJBMTI4R0NNIn0....`,
+		`{"protected":"eyJhbGciOiJBMTI4S1ciLCJlbmMiOiJBMTI4R0NNIn0","recipients":[{"encrypted_key":""}]}`,
+	}
+
+	secret := []byte("0123456789abcdef")
+	want := "go-jose/go-jose: error in cryptographic primitive"
+	for _, input := range inputs {
+		item, err := ParseEncrypted(input)
+		if err != nil {
+			t.Fatalf("ParseEncrypted(%q): %s", input, err)
+		}
+
+		_, _, _, err = item.DecryptMulti(secret)
+		if err == nil {
+			t.Errorf("DecryptMulti() with empty encrypted key should fail for %q", input)
+		} else if err.Error() != want {
+			t.Errorf("DecryptMulti() with empty encrypted key for %q: got %q, want %q", input, err, want)
+		}
+
+		_, err = item.Decrypt(secret)
+		if err == nil {
+			t.Errorf("Decrypt() with empty encrypted key should fail for %q", input)
+		} else if err.Error() != want {
+			t.Errorf("Decrypt() with empty encrypted key for %q: got %q, want %q", input, err, want)
+		}
+	}
+}
